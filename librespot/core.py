@@ -29,7 +29,7 @@ from Cryptodome.Protocol.KDF import PBKDF2
 from Cryptodome.PublicKey import RSA
 from Cryptodome.Signature import PKCS1_v1_5
 
-from librespot import util
+from librespot import util, oauth
 from librespot import Version
 from librespot.audio import AudioKeyManager
 from librespot.audio import CdnManager
@@ -48,6 +48,7 @@ from librespot.metadata import EpisodeId
 from librespot.metadata import PlaylistId
 from librespot.metadata import ShowId
 from librespot.metadata import TrackId
+from librespot.oauth import OAuth
 from librespot.proto import Authentication_pb2 as Authentication
 from librespot.proto import ClientToken_pb2 as ClientToken
 from librespot.proto import Connect_pb2 as Connect
@@ -79,6 +80,7 @@ class ApiClient(Closeable):
         suffix: str,
         headers: typing.Union[None, typing.Dict[str, str]],
         body: typing.Union[None, bytes],
+        url: typing.Union[None, str],
     ) -> requests.PreparedRequest:
         """
 
@@ -89,6 +91,8 @@ class ApiClient(Closeable):
         :param str]]:
         :param body: typing.Union[None:
         :param bytes]:
+        :param url: typing.Union[None:
+        :param str]:
 
         """
         if self.__client_token_str is None:
@@ -106,7 +110,10 @@ class ApiClient(Closeable):
         request.headers["Authorization"] = "Bearer {}".format(
             self.__session.tokens().get("playlist-read"))
         request.headers["client-token"] = self.__client_token_str
-        request.url = self.__base_url + suffix
+        if url is None:
+            request.url = self.__base_url + suffix
+        else:
+            request.url = url + suffix
         return request
 
     def send(
@@ -128,7 +135,31 @@ class ApiClient(Closeable):
 
         """
         response = self.__session.client().send(
-            self.build_request(method, suffix, headers, body))
+            self.build_request(method, suffix, headers, body, None))
+        return response
+
+    def sendToUrl(
+        self,
+        method: str,
+        url: str,
+        suffix: str,
+        headers: typing.Union[None, typing.Dict[str, str]],
+        body: typing.Union[None, bytes],
+    ) -> requests.Response:
+        """
+
+        :param method: str:
+        :param url: str:
+        :param suffix: str:
+        :param headers: typing.Union[None:
+        :param typing.Dict[str:
+        :param str]]:
+        :param body: typing.Union[None:
+        :param bytes]:
+
+        """
+        response = self.__session.client().send(
+            self.build_request(method, suffix, headers, body, url))
         return response
 
     def put_connect_state(self, connection_id: str,
@@ -162,7 +193,7 @@ class ApiClient(Closeable):
         :param track: TrackId:
 
         """
-        response = self.send("GET",
+        response = self.sendToUrl("GET", "https://spclient.wg.spotify.com",
                              "/metadata/4/track/{}".format(track.hex_id()),
                              None, None)
         ApiClient.StatusCodeException.check_status(response)
@@ -179,7 +210,7 @@ class ApiClient(Closeable):
         :param episode: EpisodeId:
 
         """
-        response = self.send("GET",
+        response = self.sendToUrl("GET", "https://spclient.wg.spotify.com",
                              "/metadata/4/episode/{}".format(episode.hex_id()),
                              None, None)
         ApiClient.StatusCodeException.check_status(response)
@@ -1593,6 +1624,18 @@ class Session(Closeable, MessageListener, SubListener):
                         )
                     except KeyError:
                         pass
+            return self
+
+        def oauth(self, oauth_url_callback) -> Session.Builder:
+            """
+            Login via OAuth
+
+            You can supply an oauth_url_callback method that takes a string and returns the OAuth URL.
+            When oauth_url_callback is None, this will only log the auth url to the console.
+            """
+            if os.path.isfile(self.conf.stored_credentials_file):
+                return self.stored_file(None)
+            self.login_credentials = OAuth(MercuryRequests.keymaster_client_id, "http://127.0.0.1:5588/login", oauth_url_callback).flow()
             return self
 
         def user_pass(self, username: str, password: str) -> Session.Builder:
